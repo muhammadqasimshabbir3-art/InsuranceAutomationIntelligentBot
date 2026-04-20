@@ -2,7 +2,6 @@
 
 **Automate insurance workflows with this RPA solution for processing traffic data and managing Jira integration**
 
-*We recommend that you open this README in another tab as you set up the project. You can [watch our video](https://youtu.be/0ocf7u76WSo) for a full demo of all the steps in this tutorial.*
 
 ---
 
