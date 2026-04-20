@@ -1,0 +1,118 @@
+image: python:3.10
+
+definitions:
+  caches:
+    uv-cache: ~/.cache/uv
+    pip-cache: ~/.cache/pip
+  steps:
+    - step: &install-dependencies
+        name: Install dependencies with UV
+        caches:
+          - uv-cache
+          - pip-cache
+        script:
+          - pip install --upgrade pip
+          - pip install uv
+          - uv sync --all-packages --group dev
+    - step: &lint
+        name: Run linting and formatting checks
+        script:
+          - echo "Running Black..."
+          - black --check --line-length=100 . || (echo "Black check failed. Run 'make format' to fix." && exit 1)
+          - echo "Running Ruff..."
+          - ruff check . || (echo "Ruff check failed. Run 'make format' to fix." && exit 1)
+          - echo "Running MyPy..."
+          - mypy . --ignore-missing-imports || echo "MyPy warnings found (non-blocking)"
+    - step: &pre-commit
+        name: Run pre-commit hooks
+        script:
+          - pre-commit run --all-files || (echo "Pre-commit checks failed" && exit 1)
+    - step: &test
+        name: Run tests
+        script:
+          - pytest --cov=libraries --cov=workflow --cov-report=term-missing --cov-report=xml --cov-report=html -v
+        artifacts:
+          - coverage.xml
+          - htmlcov/**
+    - step: &build
+        name: Build and validate
+        script:
+          - echo "Validating Python syntax..."
+          - python -m py_compile tasks.py
+          - python -c "import sys; sys.path.insert(0, '.'); from tasks import task; print('✅ Import successful')"
+          - echo "✅ Build validation complete"
+    - step: &dump-git-info
+        name: Dump git info to JSON file
+        script:
+          - |
+            cat > commit_info.json << EOF
+            {
+              "repository_name": "${BITBUCKET_REPO_SLUG}",
+              "branch": "${BITBUCKET_BRANCH}",
+              "commit_message": "${BITBUCKET_COMMIT_MESSAGE}",
+              "commit_hash": "${BITBUCKET_COMMIT}",
+              "author_display_name": "${BITBUCKET_STEP_TRIGGERER_DISPLAY_NAME}",
+              "commit_datetime": "$(date -u +"%Y-%m-%d %H:%M:%S UTC")"
+            }
+            EOF
+          - cat commit_info.json
+        artifacts:
+          - commit_info.json
+    - step: &deploy-to-robocorp
+        name: Deploy to Robocorp workspace/process
+        deployment: production
+        script:
+          - echo "Deploying to Robocorp workspace/process..."
+          - |
+            if [ -n "$ROBOCORP_API_KEY" ] && [ -n "$ROBOCORP_WORKSPACE_ID" ]; then
+              echo "Deployment configuration found"
+              echo "Workspace ID: $ROBOCORP_WORKSPACE_ID"
+              if [ -n "$ROBOCORP_PROCESS_ID" ]; then
+                echo "Process ID: $ROBOCORP_PROCESS_ID"
+              fi
+              if [ -n "$ROBOCORP_ROBOT_ID" ]; then
+                echo "Robot ID: $ROBOCORP_ROBOT_ID"
+              fi
+              # Deployment would typically use Robocorp API or rcc commands
+              # Example: rcc cloud push --workspace $ROBOCORP_WORKSPACE_ID
+              echo "✅ Deployment configuration validated"
+              echo "⚠️  Actual deployment requires rcc or Robocorp API integration"
+            else
+              echo "⚠️  Deployment variables not set, skipping deployment"
+              echo "Required: ROBOCORP_API_KEY, ROBOCORP_WORKSPACE_ID"
+              echo "Optional: ROBOCORP_PROCESS_ID, ROBOCORP_ROBOT_ID"
+            fi
+
+pipelines:
+  default:
+    - step: *install-dependencies
+    - step: *lint
+    - step: *pre-commit
+    - step: *test
+    - step: *build
+
+  branches:
+    main:
+      - step: *install-dependencies
+      - step: *lint
+      - step: *pre-commit
+      - step: *test
+      - step: *build
+      - step: *dump-git-info
+      - step: *deploy-to-robocorp
+
+  pull-requests:
+    '**':
+      - step: *install-dependencies
+      - step: *lint
+      - step: *pre-commit
+      - step: *test
+
+  custom:
+    full-test:
+      - step: *install-dependencies
+      - step: *lint
+      - step: *pre-commit
+      - step: *test
+      - step: *build
+      - step: *dump-git-info
